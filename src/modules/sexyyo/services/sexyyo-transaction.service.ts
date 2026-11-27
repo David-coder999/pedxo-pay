@@ -34,6 +34,30 @@ export class SexyyoTransactionService {
     private authService: SexyyoAuthService
   ) {}
 
+  private async getOrCreatePoolAccount(currency: Currency): Promise<Account> {
+    let poolAccount = await this.accountRepo.findOne({
+      where: { currency, type: AccountTypes.POOL },
+    });
+
+    if (!poolAccount) {
+      const [lastPool] = await this.accountRepo.find({
+        where: { type: AccountTypes.POOL },
+        order: { id: "DESC" },
+        take: 1,
+      });
+      const startNum = parseInt(lastPool?.account_number || "2000000000") + 1;
+      poolAccount = this.accountRepo.create({
+        account_name: `Pedxo ${currency} Settlement Pool`,
+        account_number: startNum.toString(),
+        currency,
+        type: AccountTypes.POOL,
+        balance: 100000000,
+      });
+      poolAccount = await this.accountRepo.save(poolAccount);
+    }
+    return poolAccount;
+  }
+
   async checkout(userId: number, dto: SexyyoCheckoutDto) {
     const userAccount = await this.accountRepo.findOne({
       where: {
@@ -70,15 +94,7 @@ export class SexyyoTransactionService {
       }
     }
 
-    const poolAccount = await this.accountRepo.findOne({
-      where: { currency: dto.currency, type: AccountTypes.POOL },
-    });
-
-    if (!poolAccount) {
-      throw new BadRequestException(
-        `Platform settlement pool for ${dto.currency} is currently unavailable.`
-      );
-    }
+    const poolAccount = await this.getOrCreatePoolAccount(dto.currency);
 
     const paymentRef = this.generateRef("CHK");
     const queryRunner = this.dataSource.createQueryRunner();
@@ -332,15 +348,7 @@ export class SexyyoTransactionService {
       }
     }
 
-    const poolAccount = await this.accountRepo.findOne({
-      where: { currency: dto.currency, type: AccountTypes.POOL },
-    });
-
-    if (!poolAccount) {
-      throw new BadRequestException(
-        `Platform settlement pool for ${dto.currency} not found.`
-      );
-    }
+    const poolAccount = await this.getOrCreatePoolAccount(dto.currency);
 
     const paymentRef = this.generateRef("WTH");
     const queryRunner = this.dataSource.createQueryRunner();
@@ -453,15 +461,7 @@ export class SexyyoTransactionService {
       );
     }
 
-    const poolAccount = await this.accountRepo.findOne({
-      where: { currency: dto.currency, type: AccountTypes.POOL },
-    });
-
-    if (!poolAccount) {
-      throw new BadRequestException(
-        `Pool account for ${dto.currency} not found.`
-      );
-    }
+    const poolAccount = await this.getOrCreatePoolAccount(dto.currency);
 
     const paymentRef = dto.reference || this.generateRef("DEP");
     const queryRunner = this.dataSource.createQueryRunner();

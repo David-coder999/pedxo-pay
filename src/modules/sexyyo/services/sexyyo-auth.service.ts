@@ -37,8 +37,9 @@ export class SexyyoAuthService {
     }
 
     const hashedPassword = await bcrypt.hash(dto.password, 10);
-    const hashedPin = dto.transaction_pin
-      ? await bcrypt.hash(dto.transaction_pin, 10)
+    const rawPin = dto.transaction_pin || dto.pin;
+    const hashedPin = rawPin
+      ? await bcrypt.hash(rawPin, 10)
       : null;
 
     const user = this.userRepo.create({
