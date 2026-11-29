@@ -21,6 +21,8 @@ export class SexyyoWalletService {
       NGN: "₦",
       GBP: "£",
       EUR: "€",
+      USDT: "₮",
+      USDC: "◎",
     };
 
     return accounts.map((acc) => {
@@ -82,6 +84,24 @@ export class SexyyoWalletService {
         sort_code: "041307",
         swift_code: "CLJUGB21XXX",
         bank_address: "4th Floor Imperial House, 15 Kingsway, London, United Kingdom, WC2B 6UN",
+      },
+      USDT: {
+        currency: "USDT",
+        instruction: "USDT deposit address has not been provisioned yet.",
+      },
+      USDC: {
+        currency: "USDC",
+        instruction: "Send only USDC on the selected network.",
+        networks: [
+          {
+            network: "BEP20",
+            address: "0xE2705e201A70C1f2aa1F655591d5E210898b2748",
+          },
+          {
+            network: "Solana",
+            address: "4KB2srmHu2neAA6QxvAjb5wbHdU5NAVUo2VfuAB8gn4d",
+          },
+        ],
       },
     };
 
