@@ -28,6 +28,7 @@ import {
 @Injectable()
 export class SexyyoAuthService {
   private otpMap = new Map<string, { code: string; expiresAt: number }>();
+  private otpLastSentMap = new Map<string, number>();
   private loginAttemptsMap = new Map<
     string,
     { count: number; lockedUntil: number; windowStart: number }
@@ -109,6 +110,9 @@ export class SexyyoAuthService {
       expiresAt,
     });
     const mailResult = await this.mailService.sendOtpEmail(savedUser.email, otpCode, "verify");
+    if (mailResult.sent) {
+      this.otpLastSentMap.set(savedUser.email.toLowerCase().trim(), Date.now());
+    }
 
     return {
       message: "Account created successfully.",
@@ -331,6 +335,16 @@ export class SexyyoAuthService {
       throw new BadRequestException("Email is required.");
     }
     const cleanEmail = email.toLowerCase().trim();
+    const lastSent = this.otpLastSentMap.get(cleanEmail);
+    if (lastSent && Date.now() - lastSent < 30_000) {
+      return {
+        success: true,
+        email_sent: true,
+        message:
+          "A verification code was just sent. Please check your inbox or wait 30 seconds before resending.",
+      };
+    }
+
     const otpCode = Math.floor(100000 + Math.random() * 900000).toString();
     const expiresAt = Date.now() + 10 * 60 * 1000;
 
@@ -349,6 +363,9 @@ export class SexyyoAuthService {
     });
 
     const mailResult = await this.mailService.sendOtpEmail(cleanEmail, otpCode, "verify");
+    if (mailResult.sent) {
+      this.otpLastSentMap.set(cleanEmail, Date.now());
+    }
     return {
       success: mailResult.sent,
       email_sent: mailResult.sent,
