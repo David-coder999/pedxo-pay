@@ -24,6 +24,7 @@ async function bootstrap() {
       "https://pedxo.com",
       "https://pedxo-back-project.onrender.com",
       /^https:\/\/.*\.netlify\.app$/,
+      /^https:\/\/([a-z0-9-]+\.)*pedxo\.com$/,
       ...extraOrigins,
     ],
     methods: "GET,HEAD,PUT,PATCH,POST,DELETE,OPTIONS",
