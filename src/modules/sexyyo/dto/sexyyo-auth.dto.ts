@@ -5,7 +5,7 @@ export class SexyyoRegisterDto {
   email: string;
 
   @IsNotEmpty()
-  @MinLength(6, { message: "Password must be at least 6 characters long." })
+  @MinLength(8, { message: "Password must be at least 8 characters long." })
   password: string;
 
   @IsOptional()
@@ -15,11 +15,11 @@ export class SexyyoRegisterDto {
   last_name?: string;
 
   @IsOptional()
-  @Length(4, 6, { message: "PIN must be between 4 and 6 digits." })
+  @Length(6, 6, { message: "PIN must be exactly 6 digits." })
   transaction_pin?: string;
 
   @IsOptional()
-  @Length(4, 6, { message: "PIN must be between 4 and 6 digits." })
+  @Length(6, 6, { message: "PIN must be exactly 6 digits." })
   pin?: string;
 }
 
@@ -33,7 +33,7 @@ export class SexyyoLoginDto {
 
 export class SexyyoSetPinDto {
   @IsNotEmpty()
-  @Length(4, 6, { message: "PIN must be between 4 and 6 digits." })
+  @Length(6, 6, { message: "PIN must be exactly 6 digits." })
   pin: string;
 }
 
@@ -58,6 +58,6 @@ export class SexyyoResetPasswordDto {
   otp: string;
 
   @IsNotEmpty()
-  @MinLength(6, { message: "Password must be at least 6 characters long." })
+  @MinLength(8, { message: "Password must be at least 8 characters long." })
   new_password: string;
 }

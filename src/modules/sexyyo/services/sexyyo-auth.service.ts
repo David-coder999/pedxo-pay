@@ -20,10 +20,22 @@ import {
 } from "../dto/sexyyo-auth.dto";
 
 import { SexyyoMailService } from "./sexyyo-mail.service";
+import {
+  validateStrongPassword,
+  validateStrongPin,
+} from "../utils/credential-policy";
 
 @Injectable()
 export class SexyyoAuthService {
   private otpMap = new Map<string, { code: string; expiresAt: number }>();
+  private loginAttemptsMap = new Map<
+    string,
+    { count: number; lockedUntil: number; windowStart: number }
+  >();
+  private pinAttemptsMap = new Map<
+    number,
+    { count: number; lockedUntil: number }
+  >();
 
   constructor(
     @InjectRepository(User) private userRepo: Repository<User>,
@@ -41,8 +53,24 @@ export class SexyyoAuthService {
       throw new BadRequestException("An account with this email already exists.");
     }
 
-    const hashedPassword = await bcrypt.hash(dto.password, 10);
+    const pwError = validateStrongPassword(dto.password, {
+      email: dto.email,
+      firstName: dto.first_name,
+      lastName: dto.last_name,
+    });
+    if (pwError) {
+      throw new BadRequestException(pwError);
+    }
+
     const rawPin = dto.transaction_pin || dto.pin;
+    if (rawPin) {
+      const pinError = validateStrongPin(rawPin);
+      if (pinError) {
+        throw new BadRequestException(pinError);
+      }
+    }
+
+    const hashedPassword = await bcrypt.hash(dto.password, 10);
     const hashedPin = rawPin
       ? await bcrypt.hash(rawPin, 10)
       : null;
@@ -101,19 +129,49 @@ export class SexyyoAuthService {
   }
 
   async login(dto: SexyyoLoginDto) {
+    const cleanEmail = dto.email.toLowerCase().trim();
+    const now = Date.now();
+    const attempt = this.loginAttemptsMap.get(cleanEmail);
+
+    if (attempt && attempt.lockedUntil > now) {
+      throw new UnauthorizedException(
+        "Too many failed login attempts. Account temporarily locked for 5 minutes."
+      );
+    }
+
     const user = await this.userRepo.findOne({
-      where: { email: dto.email.toLowerCase().trim() },
+      where: { email: cleanEmail },
       relations: ["accounts"],
     });
 
-    if (!user || !user.password) {
+    const isPasswordValid =
+      user && user.password
+        ? await bcrypt.compare(dto.password, user.password)
+        : false;
+
+    if (!user || !user.password || !isPasswordValid) {
+      const windowExpired = !attempt || now - attempt.windowStart > 15 * 60 * 1000;
+      const nextCount = windowExpired ? 1 : attempt.count + 1;
+      const windowStart = windowExpired ? now : attempt.windowStart;
+      if (nextCount >= 5) {
+        this.loginAttemptsMap.set(cleanEmail, {
+          count: nextCount,
+          lockedUntil: now + 5 * 60 * 1000,
+          windowStart,
+        });
+        throw new UnauthorizedException(
+          "Too many failed login attempts. Account temporarily locked for 5 minutes."
+        );
+      }
+      this.loginAttemptsMap.set(cleanEmail, {
+        count: nextCount,
+        lockedUntil: 0,
+        windowStart,
+      });
       throw new UnauthorizedException("Invalid email or password.");
     }
 
-    const isPasswordValid = await bcrypt.compare(dto.password, user.password);
-    if (!isPasswordValid) {
-      throw new UnauthorizedException("Invalid email or password.");
-    }
+    this.loginAttemptsMap.delete(cleanEmail);
 
     // Ensure all 4 currency wallets exist
     await this.ensureUserWallets(user);
@@ -171,15 +229,46 @@ export class SexyyoAuthService {
   }
 
   async setPin(userId: number, dto: SexyyoSetPinDto) {
+    const pinError = validateStrongPin(dto.pin);
+    if (pinError) {
+      throw new BadRequestException(pinError);
+    }
     const hashedPin = await bcrypt.hash(dto.pin, 10);
     await this.userRepo.update(userId, { transaction_pin: hashedPin });
+    this.pinAttemptsMap.delete(userId);
     return { success: true, message: "Transaction PIN created successfully." };
   }
 
   async verifyPin(userId: number, pin: string): Promise<boolean> {
+    const now = Date.now();
+    const attempt = this.pinAttemptsMap.get(userId);
+    if (attempt && attempt.lockedUntil > now) {
+      throw new BadRequestException(
+        "Too many incorrect PIN attempts. Please wait 5 minutes before trying again."
+      );
+    }
+
     const user = await this.userRepo.findOne({ where: { id: userId } });
     if (!user || !user.transaction_pin) return false;
-    return await bcrypt.compare(pin, user.transaction_pin);
+    const valid = await bcrypt.compare(pin, user.transaction_pin);
+
+    if (!valid) {
+      const nextCount = (attempt?.lockedUntil ? 0 : attempt?.count || 0) + 1;
+      if (nextCount >= 5) {
+        this.pinAttemptsMap.set(userId, {
+          count: nextCount,
+          lockedUntil: now + 5 * 60 * 1000,
+        });
+        throw new BadRequestException(
+          "Too many incorrect PIN attempts. Please wait 5 minutes before trying again."
+        );
+      }
+      this.pinAttemptsMap.set(userId, { count: nextCount, lockedUntil: 0 });
+      return false;
+    }
+
+    this.pinAttemptsMap.delete(userId);
+    return true;
   }
 
   private async generateToken(user: User): Promise<string> {
@@ -359,6 +448,15 @@ export class SexyyoAuthService {
     const matches = await bcrypt.compare(cleanOtp, user.otp_hash);
     if (!matches) {
       throw new BadRequestException("Invalid verification code.");
+    }
+
+    const pwError = validateStrongPassword(newPassword, {
+      email: cleanEmail,
+      firstName: user.first_name,
+      lastName: user.last_name,
+    });
+    if (pwError) {
+      throw new BadRequestException(pwError);
     }
 
     const hashedPassword = await bcrypt.hash(newPassword, 10);
