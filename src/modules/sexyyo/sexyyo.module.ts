@@ -1,4 +1,5 @@
-import { Logger, Module } from "@nestjs/common";
+import { Module } from "@nestjs/common";
+import { ConfigService } from "@nestjs/config";
 import { TypeOrmModule } from "@nestjs/typeorm";
 import { JwtModule } from "@nestjs/jwt";
 import { User } from "../account/entities/user.entity";
@@ -17,17 +18,19 @@ import { SexyyoMailService } from "./services/sexyyo-mail.service";
 @Module({
   imports: [
     TypeOrmModule.forFeature([User, Account, Transactions]),
-    JwtModule.register({
-      secret: (() => {
-        if (!process.env.JWT_SECRET) {
-          Logger.warn(
-            "JWT_SECRET environment variable is not set! Using insecure development fallback.",
-            "SexyyoModule"
-          );
+    JwtModule.registerAsync({
+      inject: [ConfigService],
+      useFactory: (configService: ConfigService) => {
+        const secret =
+          configService.get<string>("JWT_SECRET") || process.env.JWT_SECRET;
+        if (!secret) {
+          throw new Error("JWT_SECRET environment variable is required.");
         }
-        return process.env.JWT_SECRET || "pedxo_sexyyo_portal_secret_key_2026";
-      })(),
-      signOptions: { expiresIn: "7d" },
+        return {
+          secret,
+          signOptions: { expiresIn: "7d" },
+        };
+      },
     }),
   ],
   controllers: [

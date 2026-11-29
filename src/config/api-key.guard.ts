@@ -40,7 +40,7 @@ export class ApiKeyGuard implements CanActivate {
       throw new UnauthorizedException('Invalid Authorization format');
     }
 
-    if (token !== process.env.PEDXO_PAY_SECRET_KEY) {
+    if (!process.env.PEDXO_PAY_SECRET_KEY || token !== process.env.PEDXO_PAY_SECRET_KEY) {
       throw new UnauthorizedException('Invalid API key');
     }
 

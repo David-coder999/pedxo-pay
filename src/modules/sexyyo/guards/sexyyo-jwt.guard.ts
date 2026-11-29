@@ -2,7 +2,6 @@ import {
   CanActivate,
   ExecutionContext,
   Injectable,
-  Logger,
   UnauthorizedException,
 } from "@nestjs/common";
 import { JwtService } from "@nestjs/jwt";
@@ -30,16 +29,14 @@ export class SexyyoJwtGuard implements CanActivate {
       throw new UnauthorizedException("Invalid token format. Must be Bearer <token>");
     }
 
-    if (!process.env.JWT_SECRET) {
-      Logger.warn(
-        "JWT_SECRET environment variable is not set! Using insecure development fallback.",
-        "SexyyoJwtGuard"
-      );
+    const secret = process.env.JWT_SECRET;
+    if (!secret) {
+      throw new UnauthorizedException("Server JWT configuration is missing.");
     }
 
     try {
       const payload = await this.jwtService.verifyAsync(token, {
-        secret: process.env.JWT_SECRET || "pedxo_sexyyo_portal_secret_key_2026",
+        secret,
       });
 
       const user = await this.userRepo.findOne({
