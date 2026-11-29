@@ -47,16 +47,15 @@ export class SexyyoAuthController {
     return this.authService.setPin(user.id, dto);
   }
 
+  @Post("send-otp")
+  @HttpCode(HttpStatus.OK)
+  async sendOtp(@Body("email") email: string) {
+    return this.authService.sendOtp(email);
+  }
+
   @Post("verify-otp")
   @HttpCode(HttpStatus.OK)
   async verifyOtp(@Body() dto: SexyyoVerifyOtpDto) {
-    // Allows simulated OTP verification (or standard default "123456")
-    const isValid = dto.otp === "123456" || dto.otp.length === 6;
-    return {
-      success: isValid,
-      message: isValid
-        ? "Email successfully verified."
-        : "Invalid verification code.",
-    };
+    return this.authService.verifyOtp(dto.email, dto.otp);
   }
 }

@@ -17,6 +17,10 @@ export class SexyyoRegisterDto {
   @IsOptional()
   @Length(4, 6, { message: "PIN must be between 4 and 6 digits." })
   transaction_pin?: string;
+
+  @IsOptional()
+  @Length(4, 6, { message: "PIN must be between 4 and 6 digits." })
+  pin?: string;
 }
 
 export class SexyyoLoginDto {

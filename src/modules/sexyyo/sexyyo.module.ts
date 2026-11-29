@@ -12,6 +12,8 @@ import { SexyyoWalletService } from "./services/sexyyo-wallet.service";
 import { SexyyoTransactionService } from "./services/sexyyo-transaction.service";
 import { SexyyoJwtGuard } from "./guards/sexyyo-jwt.guard";
 
+import { SexyyoMailService } from "./services/sexyyo-mail.service";
+
 @Module({
   imports: [
     TypeOrmModule.forFeature([User, Account, Transactions]),
@@ -29,12 +31,14 @@ import { SexyyoJwtGuard } from "./guards/sexyyo-jwt.guard";
     SexyyoAuthService,
     SexyyoWalletService,
     SexyyoTransactionService,
+    SexyyoMailService,
     SexyyoJwtGuard,
   ],
   exports: [
     SexyyoAuthService,
     SexyyoWalletService,
     SexyyoTransactionService,
+    SexyyoMailService,
     SexyyoJwtGuard,
   ],
 })
