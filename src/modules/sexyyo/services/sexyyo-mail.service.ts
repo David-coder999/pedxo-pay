@@ -4,18 +4,34 @@ import { Injectable, Logger } from "@nestjs/common";
 export class SexyyoMailService {
   private readonly logger = new Logger(SexyyoMailService.name);
 
-  async sendOtpEmail(toEmail: string, otpCode: string): Promise<boolean> {
+  async sendOtpEmail(
+    toEmail: string,
+    otpCode: string,
+    purpose: "verify" | "reset" = "verify"
+  ): Promise<{ sent: boolean; reason?: string; id?: string }> {
     const apiKey = process.env.RESEND_API_KEY;
 
     if (!apiKey) {
-      this.logger.warn(
-        `RESEND_API_KEY is not set. Cannot send real email to ${toEmail}. Code generated: ${otpCode}`
-      );
-      return false;
+      const reason = "RESEND_API_KEY is not set in server environment variables.";
+      this.logger.warn(`${reason} Cannot send email to ${toEmail}.`);
+      return { sent: false, reason };
     }
 
     const fromAddress =
       process.env.RESEND_FROM || "Pedxo Pay <onboarding@resend.dev>";
+
+    const subject =
+      purpose === "reset"
+        ? `${otpCode} is your Pedxo Pay password reset code`
+        : `${otpCode} is your Pedxo Pay verification code`;
+    const heading =
+      purpose === "reset"
+        ? "Reset your password"
+        : "Verify your email address";
+    const intro =
+      purpose === "reset"
+        ? "Use the 6-digit code below to reset your Pedxo Pay password:"
+        : "Thank you for signing up with Pedxo Pay. Please use the 6-digit verification code below to confirm your email:";
 
     try {
       const response = await fetch("https://api.resend.com/emails", {
@@ -27,7 +43,7 @@ export class SexyyoMailService {
         body: JSON.stringify({
           from: fromAddress,
           to: [toEmail],
-          subject: `${otpCode} is your Pedxo Pay verification code`,
+          subject,
           html: `
             <!DOCTYPE html>
             <html>
@@ -48,12 +64,12 @@ export class SexyyoMailService {
               <body>
                 <div class="container">
                   <div class="logo">Pedxo<span>Pay</span></div>
-                  <h1>Verify your email address</h1>
-                  <p>Thank you for signing up with Pedxo Pay. Please use the 6-digit verification code below to confirm your email:</p>
+                  <h1>${heading}</h1>
+                  <p>${intro}</p>
                   <div class="code-box">
                     <div class="code">${otpCode}</div>
                   </div>
-                  <p style="font-size: 13px; color: #6b7280;">This code is valid for 10 minutes. If you did not create a Pedxo Pay account, you can safely ignore this email.</p>
+                  <p style="font-size: 13px; color: #6b7280;">This code is valid for 10 minutes. If you did not request this, you can safely ignore this email.</p>
                   <div class="footer">
                     &copy; ${new Date().getFullYear()} Pedxo Pay. All rights reserved.
                   </div>
@@ -67,17 +83,17 @@ export class SexyyoMailService {
       const data = await response.json().catch(() => ({}));
 
       if (!response.ok) {
-        this.logger.error(
-          `Resend API error (${response.status}): ${JSON.stringify(data)}`
-        );
-        return false;
+        const reason = `Resend API error (${response.status}): ${data?.message || JSON.stringify(data)}`;
+        this.logger.error(reason);
+        return { sent: false, reason };
       }
 
       this.logger.log(`Resend email successfully sent to ${toEmail}. ID: ${data.id}`);
-      return true;
+      return { sent: true, id: data.id };
     } catch (err: any) {
-      this.logger.error(`Failed to send email via Resend: ${err.message}`);
-      return false;
+      const reason = `Failed to send email via Resend: ${err.message}`;
+      this.logger.error(reason);
+      return { sent: false, reason };
     }
   }
 }

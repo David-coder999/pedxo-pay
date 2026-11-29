@@ -16,6 +16,7 @@ import {
   SexyyoWithdrawDto,
 } from "../dto/sexyyo-transaction.dto";
 import { SexyyoJwtGuard } from "../guards/sexyyo-jwt.guard";
+import { AdminApiKeyGuard } from "../guards/admin-api-key.guard";
 import { CurrentUser } from "../guards/current-user.decorator";
 import { User } from "src/modules/account/entities/user.entity";
 import { Currency } from "src/modules/account/dto/account.dto";
@@ -80,9 +81,10 @@ export class SexyyoTransactionController {
   }
 
   @Post("deposit-topup")
+  @UseGuards(AdminApiKeyGuard)
   @HttpCode(HttpStatus.OK)
   async depositTopUp(@Body() dto: SexyyoDepositDto) {
-    // Allows admin / operator to credit user wallets directly
+    // Protected admin/operator endpoint to credit user wallets
     return this.transactionService.depositTopUp(dto);
   }
 }
