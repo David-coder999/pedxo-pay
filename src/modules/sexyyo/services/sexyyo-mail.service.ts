@@ -18,7 +18,7 @@ export class SexyyoMailService {
     }
 
     const fromAddress =
-      process.env.RESEND_FROM || "Pedxo Pay <onboarding@resend.dev>";
+      process.env.RESEND_FROM || "Pedxo Pay <noreply@pedxo.com>";
 
     const subject =
       purpose === "reset"
