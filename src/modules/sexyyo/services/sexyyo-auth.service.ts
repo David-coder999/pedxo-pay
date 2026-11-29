@@ -286,6 +286,8 @@ export class SexyyoAuthService {
       Currency.USD,
       Currency.GBP,
       Currency.EUR,
+      Currency.USDT,
+      Currency.USDC,
     ];
 
     const existingAccounts = await this.accountRepo.find({
