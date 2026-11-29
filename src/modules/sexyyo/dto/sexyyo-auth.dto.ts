@@ -44,3 +44,20 @@ export class SexyyoVerifyOtpDto {
   @IsNotEmpty()
   otp: string;
 }
+
+export class SexyyoForgotPasswordDto {
+  @IsEmail({}, { message: "Please provide a valid email address." })
+  email: string;
+}
+
+export class SexyyoResetPasswordDto {
+  @IsEmail({}, { message: "Please provide a valid email address." })
+  email: string;
+
+  @IsNotEmpty({ message: "Verification code is required." })
+  otp: string;
+
+  @IsNotEmpty()
+  @MinLength(6, { message: "Password must be at least 6 characters long." })
+  new_password: string;
+}

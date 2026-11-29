@@ -1,4 +1,4 @@
-import { Module } from "@nestjs/common";
+import { Logger, Module } from "@nestjs/common";
 import { TypeOrmModule } from "@nestjs/typeorm";
 import { JwtModule } from "@nestjs/jwt";
 import { User } from "../account/entities/user.entity";
@@ -18,7 +18,15 @@ import { SexyyoMailService } from "./services/sexyyo-mail.service";
   imports: [
     TypeOrmModule.forFeature([User, Account, Transactions]),
     JwtModule.register({
-      secret: process.env.JWT_SECRET || "pedxo_sexyyo_portal_secret_key_2026",
+      secret: (() => {
+        if (!process.env.JWT_SECRET) {
+          Logger.warn(
+            "JWT_SECRET environment variable is not set! Using insecure development fallback.",
+            "SexyyoModule"
+          );
+        }
+        return process.env.JWT_SECRET || "pedxo_sexyyo_portal_secret_key_2026";
+      })(),
       signOptions: { expiresIn: "7d" },
     }),
   ],

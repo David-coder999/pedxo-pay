@@ -11,6 +11,11 @@ async function bootstrap() {
   const reflector = app.get(Reflector);
   app.useGlobalGuards(new ApiKeyGuard(reflector));
 
+  const extraOrigins = (process.env.CORS_ORIGINS || "")
+    .split(",")
+    .map((o) => o.trim())
+    .filter(Boolean);
+
   app.enableCors({
     origin: [
       "http://localhost:5173",
@@ -18,6 +23,8 @@ async function bootstrap() {
       "http://localhost:3000",
       "https://pedxo.com",
       "https://pedxo-back-project.onrender.com",
+      /^https:\/\/.*\.netlify\.app$/,
+      ...extraOrigins,
     ],
     methods: "GET,HEAD,PUT,PATCH,POST,DELETE,OPTIONS",
     credentials: true,

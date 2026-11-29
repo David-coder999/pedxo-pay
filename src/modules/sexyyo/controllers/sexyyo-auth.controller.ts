@@ -9,8 +9,10 @@ import {
 } from "@nestjs/common";
 import { SexyyoAuthService } from "../services/sexyyo-auth.service";
 import {
+  SexyyoForgotPasswordDto,
   SexyyoLoginDto,
   SexyyoRegisterDto,
+  SexyyoResetPasswordDto,
   SexyyoSetPinDto,
   SexyyoVerifyOtpDto,
 } from "../dto/sexyyo-auth.dto";
@@ -57,5 +59,17 @@ export class SexyyoAuthController {
   @HttpCode(HttpStatus.OK)
   async verifyOtp(@Body() dto: SexyyoVerifyOtpDto) {
     return this.authService.verifyOtp(dto.email, dto.otp);
+  }
+
+  @Post("forgot-password")
+  @HttpCode(HttpStatus.OK)
+  async forgotPassword(@Body() dto: SexyyoForgotPasswordDto) {
+    return this.authService.forgotPassword(dto.email);
+  }
+
+  @Post("reset-password")
+  @HttpCode(HttpStatus.OK)
+  async resetPassword(@Body() dto: SexyyoResetPasswordDto) {
+    return this.authService.resetPassword(dto.email, dto.otp, dto.new_password);
   }
 }

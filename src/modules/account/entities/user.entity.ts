@@ -34,6 +34,17 @@ export class User {
   @Column({ nullable: true })
   last_name: string;
 
+  @Column({ default: false })
+  email_verified: boolean;
+
+  @Exclude({ toPlainOnly: true })
+  @Column({ nullable: true })
+  otp_hash: string;
+
+  @Exclude({ toPlainOnly: true })
+  @Column({ type: "bigint", nullable: true })
+  otp_expires_at: number;
+
   @CreateDateColumn({
     type: "timestamp",
     precision: 0,

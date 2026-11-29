@@ -1,4 +1,4 @@
-import { IsEnum, IsNotEmpty, IsNumber, IsOptional, IsPositive, Min } from "class-validator";
+import { IsEnum, IsNotEmpty, IsNumber, IsOptional, IsPositive, Length } from "class-validator";
 import { Currency } from "src/modules/account/dto/account.dto";
 
 export class SexyyoCheckoutDto {
@@ -15,8 +15,9 @@ export class SexyyoCheckoutDto {
   @IsOptional()
   narration?: string;
 
-  @IsOptional()
-  pin?: string;
+  @IsNotEmpty({ message: "Transaction PIN is required." })
+  @Length(4, 6, { message: "PIN must be between 4 and 6 digits." })
+  pin: string;
 }
 
 export class SexyyoDepositDto {
@@ -51,8 +52,9 @@ export class SexyyoTransferDto {
   @IsOptional()
   narration?: string;
 
-  @IsOptional()
-  pin?: string;
+  @IsNotEmpty({ message: "Transaction PIN is required." })
+  @Length(4, 6, { message: "PIN must be between 4 and 6 digits." })
+  pin: string;
 }
 
 export class SexyyoWithdrawDto {
@@ -78,6 +80,7 @@ export class SexyyoWithdrawDto {
   @IsOptional()
   narration?: string;
 
-  @IsOptional()
-  pin?: string;
+  @IsNotEmpty({ message: "Transaction PIN is required." })
+  @Length(4, 6, { message: "PIN must be between 4 and 6 digits." })
+  pin: string;
 }

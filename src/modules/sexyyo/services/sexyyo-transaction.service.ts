@@ -34,6 +34,10 @@ export class SexyyoTransactionService {
     private authService: SexyyoAuthService
   ) {}
 
+  private roundMoney(n: number): number {
+    return Math.round(n * 100) / 100;
+  }
+
   private async getOrCreatePoolAccount(currency: Currency): Promise<Account> {
     let poolAccount = await this.accountRepo.findOne({
       where: { currency, type: AccountTypes.POOL },
@@ -59,58 +63,64 @@ export class SexyyoTransactionService {
   }
 
   async checkout(userId: number, dto: SexyyoCheckoutDto) {
-    const userAccount = await this.accountRepo.findOne({
-      where: {
-        user_id: userId,
-        currency: dto.currency,
-        type: AccountTypes.SAVING,
-      },
-    });
-
-    if (!userAccount) {
-      throw new BadRequestException(
-        `Wallet for currency ${dto.currency} not found on your profile.`
-      );
+    if (!dto.pin) {
+      throw new BadRequestException("Transaction PIN is required.");
+    }
+    const pinValid = await this.authService.verifyPin(userId, dto.pin);
+    if (!pinValid) {
+      throw new BadRequestException("Invalid transaction PIN.");
     }
 
-    const currentBalance = parseFloat(userAccount.balance?.toString() || "0");
-    if (currentBalance < dto.amount) {
-      throw new BadRequestException({
-        statusCode: 400,
-        error: "INSUFFICIENT_FUNDS",
-        message: `Insufficient balance in your ${dto.currency} wallet. Current balance: ${currentBalance.toFixed(
-          2
-        )} ${dto.currency}. Required: ${dto.amount.toFixed(2)} ${dto.currency}.`,
-        currentBalance,
-        requiredAmount: dto.amount,
-        currency: dto.currency,
-      });
-    }
-
-    if (dto.pin) {
-      const pinValid = await this.authService.verifyPin(userId, dto.pin);
-      if (!pinValid) {
-        throw new BadRequestException("Invalid transaction PIN.");
-      }
-    }
-
-    const poolAccount = await this.getOrCreatePoolAccount(dto.currency);
-
+    const ensuredPool = await this.getOrCreatePoolAccount(dto.currency);
     const paymentRef = this.generateRef("CHK");
     const queryRunner = this.dataSource.createQueryRunner();
     await queryRunner.connect();
     await queryRunner.startTransaction();
 
     try {
+      const userAccount = await queryRunner.manager.findOne(Account, {
+        where: {
+          user_id: userId,
+          currency: dto.currency,
+          type: AccountTypes.SAVING,
+        },
+        lock: { mode: "pessimistic_write" },
+      });
+
+      if (!userAccount) {
+        throw new BadRequestException(
+          `Wallet for currency ${dto.currency} not found on your profile.`
+        );
+      }
+
+      const currentBalance = parseFloat(userAccount.balance?.toString() || "0");
+      if (currentBalance < dto.amount) {
+        throw new BadRequestException({
+          statusCode: 400,
+          error: "INSUFFICIENT_FUNDS",
+          message: `Insufficient balance in your ${dto.currency} wallet. Current balance: ${currentBalance.toFixed(
+            2
+          )} ${dto.currency}. Required: ${dto.amount.toFixed(2)} ${dto.currency}.`,
+          currentBalance,
+          requiredAmount: dto.amount,
+          currency: dto.currency,
+        });
+      }
+
+      const poolAccount = await queryRunner.manager.findOne(Account, {
+        where: { id: ensuredPool.id },
+        lock: { mode: "pessimistic_write" },
+      });
+
       const userOpeningBalance = currentBalance;
-      const userClosingBalance = userOpeningBalance - Math.abs(dto.amount);
+      const userClosingBalance = this.roundMoney(userOpeningBalance - Math.abs(dto.amount));
       userAccount.balance = userClosingBalance;
       await queryRunner.manager.save(Account, userAccount);
 
       const poolOpeningBalance = parseFloat(
         poolAccount.balance?.toString() || "0"
       );
-      const poolClosingBalance = poolOpeningBalance + Math.abs(dto.amount);
+      const poolClosingBalance = this.roundMoney(poolOpeningBalance + Math.abs(dto.amount));
       poolAccount.balance = poolClosingBalance;
       await queryRunner.manager.save(Account, poolAccount);
 
@@ -171,6 +181,9 @@ export class SexyyoTransactionService {
       };
     } catch (err) {
       await queryRunner.rollbackTransaction();
+      if (err instanceof BadRequestException || err instanceof NotFoundException) {
+        throw err;
+      }
       throw new BadRequestException(
         `Checkout payment failed: ${err.message || "Unknown error"}`
       );
@@ -180,49 +193,28 @@ export class SexyyoTransactionService {
   }
 
   async transfer(userId: number, dto: SexyyoTransferDto) {
-    const senderAccount = await this.accountRepo.findOne({
-      where: {
-        user_id: userId,
-        currency: dto.currency,
-        type: AccountTypes.SAVING,
-      },
-    });
-
-    if (!senderAccount) {
-      throw new BadRequestException(
-        `Wallet for currency ${dto.currency} not found on your profile.`
-      );
+    if (!dto.pin) {
+      throw new BadRequestException("Transaction PIN is required.");
     }
-
-    const currentBalance = parseFloat(senderAccount.balance?.toString() || "0");
-    if (currentBalance < dto.amount) {
-      throw new BadRequestException(
-        `Insufficient balance in your ${dto.currency} wallet. Current: ${currentBalance.toFixed(2)}, required: ${dto.amount.toFixed(2)}.`
-      );
-    }
-
-    if (dto.pin) {
-      const pinValid = await this.authService.verifyPin(userId, dto.pin);
-      if (!pinValid) {
-        throw new BadRequestException("Invalid transaction PIN.");
-      }
+    const pinValid = await this.authService.verifyPin(userId, dto.pin);
+    if (!pinValid) {
+      throw new BadRequestException("Invalid transaction PIN.");
     }
 
     const recipientQuery = dto.recipient_account_number.trim();
-    let recipientAccount = await this.accountRepo.findOne({
+    let targetAccountLookup = await this.accountRepo.findOne({
       where: {
         account_number: recipientQuery,
         currency: dto.currency,
       },
     });
 
-    if (!recipientAccount) {
-      // Lookup by user email or name
+    if (!targetAccountLookup) {
       const user = await this.dataSource.getRepository(User).findOne({
         where: { email: recipientQuery.toLowerCase() },
       });
       if (user) {
-        recipientAccount = await this.accountRepo.findOne({
+        targetAccountLookup = await this.accountRepo.findOne({
           where: {
             user_id: user.id,
             currency: dto.currency,
@@ -232,14 +224,10 @@ export class SexyyoTransactionService {
       }
     }
 
-    if (!recipientAccount) {
+    if (!targetAccountLookup) {
       throw new NotFoundException(
         `Recipient account '${dto.recipient_account_number}' not found for ${dto.currency}.`
       );
-    }
-
-    if (recipientAccount.id === senderAccount.id) {
-      throw new BadRequestException("Cannot transfer to the same wallet.");
     }
 
     const paymentRef = this.generateRef("TRF");
@@ -248,15 +236,46 @@ export class SexyyoTransactionService {
     await queryRunner.startTransaction();
 
     try {
+      const senderAccount = await queryRunner.manager.findOne(Account, {
+        where: {
+          user_id: userId,
+          currency: dto.currency,
+          type: AccountTypes.SAVING,
+        },
+        lock: { mode: "pessimistic_write" },
+      });
+
+      if (!senderAccount) {
+        throw new BadRequestException(
+          `Wallet for currency ${dto.currency} not found on your profile.`
+        );
+      }
+
+      if (targetAccountLookup.id === senderAccount.id) {
+        throw new BadRequestException("Cannot transfer to the same wallet.");
+      }
+
+      const recipientAccount = await queryRunner.manager.findOne(Account, {
+        where: { id: targetAccountLookup.id },
+        lock: { mode: "pessimistic_write" },
+      });
+
+      const currentBalance = parseFloat(senderAccount.balance?.toString() || "0");
+      if (currentBalance < dto.amount) {
+        throw new BadRequestException(
+          `Insufficient balance in your ${dto.currency} wallet. Current: ${currentBalance.toFixed(2)}, required: ${dto.amount.toFixed(2)}.`
+        );
+      }
+
       const senderOpening = currentBalance;
-      const senderClosing = senderOpening - Math.abs(dto.amount);
+      const senderClosing = this.roundMoney(senderOpening - Math.abs(dto.amount));
       senderAccount.balance = senderClosing;
       await queryRunner.manager.save(Account, senderAccount);
 
       const recipientOpening = parseFloat(
         recipientAccount.balance?.toString() || "0"
       );
-      const recipientClosing = recipientOpening + Math.abs(dto.amount);
+      const recipientClosing = this.roundMoney(recipientOpening + Math.abs(dto.amount));
       recipientAccount.balance = recipientClosing;
       await queryRunner.manager.save(Account, recipientAccount);
 
@@ -313,6 +332,9 @@ export class SexyyoTransactionService {
       };
     } catch (err) {
       await queryRunner.rollbackTransaction();
+      if (err instanceof BadRequestException || err instanceof NotFoundException) {
+        throw err;
+      }
       throw new BadRequestException(`Transfer failed: ${err.message}`);
     } finally {
       await queryRunner.release();
@@ -320,49 +342,55 @@ export class SexyyoTransactionService {
   }
 
   async withdraw(userId: number, dto: SexyyoWithdrawDto) {
-    const userAccount = await this.accountRepo.findOne({
-      where: {
-        user_id: userId,
-        currency: dto.currency,
-        type: AccountTypes.SAVING,
-      },
-    });
-
-    if (!userAccount) {
-      throw new BadRequestException(
-        `Wallet for currency ${dto.currency} not found on your profile.`
-      );
+    if (!dto.pin) {
+      throw new BadRequestException("Transaction PIN is required.");
+    }
+    const pinValid = await this.authService.verifyPin(userId, dto.pin);
+    if (!pinValid) {
+      throw new BadRequestException("Invalid transaction PIN.");
     }
 
-    const currentBalance = parseFloat(userAccount.balance?.toString() || "0");
-    if (currentBalance < dto.amount) {
-      throw new BadRequestException(
-        `Insufficient balance in your ${dto.currency} wallet. Current: ${currentBalance.toFixed(2)}, required: ${dto.amount.toFixed(2)}.`
-      );
-    }
-
-    if (dto.pin) {
-      const pinValid = await this.authService.verifyPin(userId, dto.pin);
-      if (!pinValid) {
-        throw new BadRequestException("Invalid transaction PIN.");
-      }
-    }
-
-    const poolAccount = await this.getOrCreatePoolAccount(dto.currency);
-
+    const ensuredPool = await this.getOrCreatePoolAccount(dto.currency);
     const paymentRef = this.generateRef("WTH");
     const queryRunner = this.dataSource.createQueryRunner();
     await queryRunner.connect();
     await queryRunner.startTransaction();
 
     try {
+      const userAccount = await queryRunner.manager.findOne(Account, {
+        where: {
+          user_id: userId,
+          currency: dto.currency,
+          type: AccountTypes.SAVING,
+        },
+        lock: { mode: "pessimistic_write" },
+      });
+
+      if (!userAccount) {
+        throw new BadRequestException(
+          `Wallet for currency ${dto.currency} not found on your profile.`
+        );
+      }
+
+      const currentBalance = parseFloat(userAccount.balance?.toString() || "0");
+      if (currentBalance < dto.amount) {
+        throw new BadRequestException(
+          `Insufficient balance in your ${dto.currency} wallet. Current: ${currentBalance.toFixed(2)}, required: ${dto.amount.toFixed(2)}.`
+        );
+      }
+
+      const poolAccount = await queryRunner.manager.findOne(Account, {
+        where: { id: ensuredPool.id },
+        lock: { mode: "pessimistic_write" },
+      });
+
       const userOpening = currentBalance;
-      const userClosing = userOpening - Math.abs(dto.amount);
+      const userClosing = this.roundMoney(userOpening - Math.abs(dto.amount));
       userAccount.balance = userClosing;
       await queryRunner.manager.save(Account, userAccount);
 
       const poolOpening = parseFloat(poolAccount.balance?.toString() || "0");
-      const poolClosing = poolOpening + Math.abs(dto.amount);
+      const poolClosing = this.roundMoney(poolOpening + Math.abs(dto.amount));
       poolAccount.balance = poolClosing;
       await queryRunner.manager.save(Account, poolAccount);
 
@@ -406,6 +434,9 @@ export class SexyyoTransactionService {
       };
     } catch (err) {
       await queryRunner.rollbackTransaction();
+      if (err instanceof BadRequestException || err instanceof NotFoundException) {
+        throw err;
+      }
       throw new BadRequestException(`Withdrawal failed: ${err.message}`);
     } finally {
       await queryRunner.release();
@@ -451,31 +482,36 @@ export class SexyyoTransactionService {
   }
 
   async depositTopUp(dto: SexyyoDepositDto) {
-    const userAccount = await this.accountRepo.findOne({
-      where: { account_number: dto.account_number, currency: dto.currency },
-    });
-
-    if (!userAccount) {
-      throw new NotFoundException(
-        `Account ${dto.account_number} not found for currency ${dto.currency}.`
-      );
-    }
-
-    const poolAccount = await this.getOrCreatePoolAccount(dto.currency);
-
+    const ensuredPool = await this.getOrCreatePoolAccount(dto.currency);
     const paymentRef = dto.reference || this.generateRef("DEP");
     const queryRunner = this.dataSource.createQueryRunner();
     await queryRunner.connect();
     await queryRunner.startTransaction();
 
     try {
+      const userAccount = await queryRunner.manager.findOne(Account, {
+        where: { account_number: dto.account_number, currency: dto.currency },
+        lock: { mode: "pessimistic_write" },
+      });
+
+      if (!userAccount) {
+        throw new NotFoundException(
+          `Account ${dto.account_number} not found for currency ${dto.currency}.`
+        );
+      }
+
+      const poolAccount = await queryRunner.manager.findOne(Account, {
+        where: { id: ensuredPool.id },
+        lock: { mode: "pessimistic_write" },
+      });
+
       const userOpening = parseFloat(userAccount.balance?.toString() || "0");
-      const userClosing = userOpening + Math.abs(dto.amount);
+      const userClosing = this.roundMoney(userOpening + Math.abs(dto.amount));
       userAccount.balance = userClosing;
       await queryRunner.manager.save(Account, userAccount);
 
       const poolOpening = parseFloat(poolAccount.balance?.toString() || "0");
-      const poolClosing = poolOpening - Math.abs(dto.amount);
+      const poolClosing = this.roundMoney(poolOpening - Math.abs(dto.amount));
       poolAccount.balance = poolClosing;
       await queryRunner.manager.save(Account, poolAccount);
 
@@ -533,6 +569,9 @@ export class SexyyoTransactionService {
       };
     } catch (err) {
       await queryRunner.rollbackTransaction();
+      if (err instanceof BadRequestException || err instanceof NotFoundException) {
+        throw err;
+      }
       throw new BadRequestException(`Top-up failed: ${err.message}`);
     } finally {
       await queryRunner.release();
@@ -542,13 +581,16 @@ export class SexyyoTransactionService {
   async getUserTransactionHistory(userId: number, limit = 20, offset = 0) {
     const userAccounts = await this.accountRepo.find({
       where: { user_id: userId },
-      select: ["account_number"],
+      select: ["account_number", "currency"],
     });
 
     if (!userAccounts.length) {
       return { items: [], total: 0 };
     }
 
+    const accountCurrencyMap = new Map<string, string>(
+      userAccounts.map((a) => [a.account_number, a.currency])
+    );
     const accountNumbers = userAccounts.map((a) => a.account_number);
 
     const [items, total] = await this.transactionRepo.findAndCount({
@@ -563,6 +605,7 @@ export class SexyyoTransactionService {
         id: trx.id,
         payment_ref: trx.payment_ref,
         amount: parseFloat(trx.amount?.toString() || "0"),
+        currency: accountCurrencyMap.get(trx.account_number) || "USD",
         opening_balance: parseFloat(trx.opening_balance?.toString() || "0"),
         closing_balance: parseFloat(trx.closing_balance?.toString() || "0"),
         type: trx.type,

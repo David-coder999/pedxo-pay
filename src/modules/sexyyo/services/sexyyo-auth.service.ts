@@ -69,21 +69,31 @@ export class SexyyoAuthService {
 
     // Generate and dispatch real OTP email via Resend
     const otpCode = Math.floor(100000 + Math.random() * 900000).toString();
+    const otpHash = await bcrypt.hash(otpCode, 8);
+    const expiresAt = Date.now() + 10 * 60 * 1000;
+    await this.userRepo.update(savedUser.id, {
+      otp_hash: otpHash,
+      otp_expires_at: expiresAt,
+      email_verified: false,
+    });
     this.otpMap.set(savedUser.email.toLowerCase().trim(), {
       code: otpCode,
-      expiresAt: Date.now() + 10 * 60 * 1000,
+      expiresAt,
     });
-    await this.mailService.sendOtpEmail(savedUser.email, otpCode);
+    const mailResult = await this.mailService.sendOtpEmail(savedUser.email, otpCode, "verify");
 
     return {
       message: "Account created successfully.",
       token,
+      email_sent: mailResult.sent,
+      otp_message: mailResult.sent ? "Verification code sent to your email." : mailResult.reason,
       user: {
         id: userWithAccounts.id,
         email: userWithAccounts.email,
         first_name: userWithAccounts.first_name,
         last_name: userWithAccounts.last_name,
         has_pin: !!userWithAccounts.transaction_pin,
+        email_verified: !!userWithAccounts.email_verified,
         created_at: userWithAccounts.created_at,
       },
       accounts: userWithAccounts.accounts,
@@ -124,6 +134,7 @@ export class SexyyoAuthService {
         first_name: freshUser.first_name,
         last_name: freshUser.last_name,
         has_pin: !!freshUser.transaction_pin,
+        email_verified: !!freshUser.email_verified,
         created_at: freshUser.created_at,
       },
       accounts: freshUser.accounts,
@@ -152,6 +163,7 @@ export class SexyyoAuthService {
         first_name: refreshed.first_name,
         last_name: refreshed.last_name,
         has_pin: !!refreshed.transaction_pin,
+        email_verified: !!refreshed.email_verified,
         created_at: refreshed.created_at,
       },
       accounts: refreshed.accounts,
@@ -226,41 +238,136 @@ export class SexyyoAuthService {
   }
 
   async sendOtp(email: string) {
+    if (!email || !email.trim()) {
+      throw new BadRequestException("Email is required.");
+    }
     const cleanEmail = email.toLowerCase().trim();
     const otpCode = Math.floor(100000 + Math.random() * 900000).toString();
+    const expiresAt = Date.now() + 10 * 60 * 1000;
+
+    const user = await this.userRepo.findOne({ where: { email: cleanEmail } });
+    if (user) {
+      const otpHash = await bcrypt.hash(otpCode, 8);
+      await this.userRepo.update(user.id, {
+        otp_hash: otpHash,
+        otp_expires_at: expiresAt,
+      });
+    }
+
     this.otpMap.set(cleanEmail, {
       code: otpCode,
-      expiresAt: Date.now() + 10 * 60 * 1000,
+      expiresAt,
     });
-    const sent = await this.mailService.sendOtpEmail(cleanEmail, otpCode);
+
+    const mailResult = await this.mailService.sendOtpEmail(cleanEmail, otpCode, "verify");
     return {
-      success: true,
-      message: sent
+      success: mailResult.sent,
+      email_sent: mailResult.sent,
+      message: mailResult.sent
         ? "Verification code sent to your email."
-        : "Verification code generated.",
+        : mailResult.reason || "Could not send verification email.",
     };
   }
 
   async verifyOtp(email: string, otp: string) {
     const cleanEmail = email.toLowerCase().trim();
-    const entry = this.otpMap.get(cleanEmail);
+    const cleanOtp = otp.trim();
+    const user = await this.userRepo.findOne({ where: { email: cleanEmail } });
 
+    if (user && user.otp_hash) {
+      if (!user.otp_expires_at || Date.now() > Number(user.otp_expires_at)) {
+        await this.userRepo.update(user.id, { otp_hash: null, otp_expires_at: null });
+        this.otpMap.delete(cleanEmail);
+        throw new BadRequestException("Verification code has expired. Please request a new one.");
+      }
+      const matches = await bcrypt.compare(cleanOtp, user.otp_hash);
+      if (!matches) {
+        throw new BadRequestException("Invalid verification code.");
+      }
+      await this.userRepo.update(user.id, {
+        email_verified: true,
+        otp_hash: null,
+        otp_expires_at: null,
+      });
+      this.otpMap.delete(cleanEmail);
+      return { success: true, message: "Email successfully verified." };
+    }
+
+    const entry = this.otpMap.get(cleanEmail);
     if (entry) {
       if (Date.now() > entry.expiresAt) {
         this.otpMap.delete(cleanEmail);
         throw new BadRequestException("Verification code has expired.");
       }
-      if (entry.code !== otp.trim() && otp.trim() !== "123456") {
+      if (entry.code !== cleanOtp) {
         throw new BadRequestException("Invalid verification code.");
       }
       this.otpMap.delete(cleanEmail);
+      if (user) {
+        await this.userRepo.update(user.id, { email_verified: true });
+      }
       return { success: true, message: "Email successfully verified." };
     }
 
-    const isValid = otp === "123456" || otp.length === 6;
-    if (!isValid) {
+    throw new BadRequestException("No active verification code found. Please request a new code.");
+  }
+
+  async forgotPassword(email: string) {
+    const cleanEmail = email.toLowerCase().trim();
+    const user = await this.userRepo.findOne({ where: { email: cleanEmail } });
+    if (!user) {
+      return {
+        success: true,
+        email_sent: true,
+        message: "If an account exists with that email, a reset code has been sent.",
+      };
+    }
+
+    const otpCode = Math.floor(100000 + Math.random() * 900000).toString();
+    const otpHash = await bcrypt.hash(otpCode, 8);
+    const expiresAt = Date.now() + 10 * 60 * 1000;
+
+    await this.userRepo.update(user.id, {
+      otp_hash: otpHash,
+      otp_expires_at: expiresAt,
+    });
+
+    const mailResult = await this.mailService.sendOtpEmail(cleanEmail, otpCode, "reset");
+    return {
+      success: true,
+      email_sent: mailResult.sent,
+      message: mailResult.sent
+        ? "Password reset code sent to your email."
+        : mailResult.reason || "Could not send password reset email.",
+    };
+  }
+
+  async resetPassword(email: string, otp: string, newPassword: string) {
+    const cleanEmail = email.toLowerCase().trim();
+    const cleanOtp = otp.trim();
+    const user = await this.userRepo.findOne({ where: { email: cleanEmail } });
+
+    if (!user || !user.otp_hash) {
+      throw new BadRequestException("Invalid or expired reset code.");
+    }
+
+    if (!user.otp_expires_at || Date.now() > Number(user.otp_expires_at)) {
+      await this.userRepo.update(user.id, { otp_hash: null, otp_expires_at: null });
+      throw new BadRequestException("Reset code has expired. Please request a new one.");
+    }
+
+    const matches = await bcrypt.compare(cleanOtp, user.otp_hash);
+    if (!matches) {
       throw new BadRequestException("Invalid verification code.");
     }
-    return { success: true, message: "Email successfully verified." };
+
+    const hashedPassword = await bcrypt.hash(newPassword, 10);
+    await this.userRepo.update(user.id, {
+      password: hashedPassword,
+      otp_hash: null,
+      otp_expires_at: null,
+    });
+
+    return { success: true, message: "Password updated successfully." };
   }
 }

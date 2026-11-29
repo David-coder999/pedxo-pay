@@ -23,7 +23,8 @@ export class ApiKeyGuard implements CanActivate {
     const request = context.switchToHttp().getRequest();
 
     // Do not interfere with public routes or dedicated sexyyo endpoints
-    if (isPublic || (request.url && request.url.includes('/sexyyo/'))) {
+    const path = request.path || request.url?.split('?')[0] || '';
+    if (isPublic || path.startsWith('/sexyyo/')) {
       return true;
     }
 
